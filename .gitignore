@@ -1,0 +1,20 @@
+# Copyrighted course handouts / journal PDFs and local scratch notes
+references/
+
+# LaTeX build intermediates
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+report/*.synctex.gz
+report/*.bbl
+report/*.blg
+report/*.fls
+report/*.fdb_latexmk
+
+# Python / OS / editor temporary files
+__pycache__/
+*.pyc
+.DS_Store
+*~
+*.tmp

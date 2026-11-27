@@ -1,0 +1,328 @@
+\documentclass[a4paper,11pt]{report}
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\setlist{itemsep=1pt, parsep=0pt, topsep=2pt}
+\setlength{\intextsep}{6pt}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=teal!60!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{fancyhdr}
+
+\pagestyle{fancy}
+\fancyhf{}
+\setlength{\headheight}{15pt}
+\fancyhead[L]{SH2600 -- Reactor Kinetics and Dynamics (TRIGA Simulator)}
+\fancyhead[R]{\thepage}
+
+\title{\textbf{Exercises in Reactor Kinetics and Dynamics Using the TRIGA Research Reactor Simulator}}
+\author{
+    Faisal Ahmed Moshiur (\texttt{moshiur@kth.se}) \\
+    Division of Nuclear Engineering \\
+    KTH Royal Institute of Technology \\
+    Course: SH2600 Reactor Physics
+}
+\date{November 2026}
+
+\begin{document}
+
+\hypersetup{pageanchor=false}
+\maketitle
+\hypersetup{pageanchor=true}
+\pagenumbering{roman}
+\tableofcontents
+\newpage
+\pagenumbering{arabic}
+
+\chapter*{Introduction}
+\addcontentsline{toc}{chapter}{Introduction}
+
+This report presents the reactor-physics theory, simulation methodology, and quantitative analysis for three laboratory exercises conducted with the Jo\v{z}ef Stefan Institute (JSI) PC-based TRIGA Mark~II research reactor simulator~\cite{jsi}, following the KTH SH2600 Reactor Physics laboratory compendium~\cite{vr1,lamarsh}. Built from source natively on Linux and driven deterministically via a high-precision C++ simulation harness at the core physical step size ($\Delta t = 1~\si{ms}$), the simulator integrates the six-group point kinetics equations coupled with a thermal-hydraulic fuel/coolant heat-balance model and $^{135}\mathrm{I}$--$^{135}\mathrm{Xe}$ fission-product poisoning dynamics~\cite{jsi}.
+
+The three exercises investigate distinct dynamic regimes of thermal fission reactors:
+\begin{enumerate}
+    \item \textbf{Zero-Power Reactor Kinetics (Exercise 1):} Neutron population and power trajectories under critical, supercritical, and subcritical (SCRAM) conditions, the role of an external startup neutron source $S_0$, and the physical importance of delayed neutrons for reactor controllability.
+    \item \textbf{Oscillatory Reactivity \& Stability (Exercise 2):} Zero-power linear frequency response (gain and phase lag across periods $T = 0.2\text{--}160~\si{s}$) of a BWR-parameterized core to sinusoidal reactivity perturbations, compared with the analytical zero-power transfer function reported by Suzuki et al.~\cite{suzuki}.
+    \item \textbf{Reactivity Feedbacks (Exercise 3):} Prompt negative fuel temperature feedback ($\alpha_f$) in $\mathrm{U\text{-}ZrH}_x$ TRIGA fuel during a self-limiting power excursion, followed by a $90~\si{h}$ constant-power ($50~\si{kW}$) irradiation quantifying equilibrium $^{135}\mathrm{Xe}$ poisoning and compensating control-rod withdrawal.
+\end{enumerate}
+
+Throughout this work, reactivity is expressed in $\si{pcm}$ ($1~\si{pcm} = 10^{-5}~\Delta k/k$) and, where noted, in dollars ($\$ = \rho/\beta_{\mathrm{eff}}$), where $\rho = (k_{\mathrm{eff}}-1)/k_{\mathrm{eff}}$. Unless overridden in Exercise~2, default JSI TRIGA Mark~II core parameters are used: prompt neutron generation time $\Lambda = 3.9\times 10^{-5}~\si{s}$, total delayed neutron fraction $\beta_{\mathrm{eff}} = 699.89~\si{pcm}$, core excess reactivity $+3000~\si{pcm}$, and three linear control rods (Safety, Shim, Regulating) worth $4000~\si{pcm}$ over $1000~\si{steps}$ ($4~\si{pcm/step}$) each, giving a $-9000~\si{pcm}$ shutdown margin when fully inserted.
+
+% ==============================================================================
+\chapter{Exercise 1: Reactor Behaviour at Supercritical, Critical, and Subcritical Conditions}
+% ==============================================================================
+
+\section{Introduction}
+A nuclear reactor's self-sustaining fission chain reaction is characterized by its effective multiplication factor $k_{\mathrm{eff}}$---the ratio of neutrons produced by fission in one generation to those lost via absorption (capture plus fission) and core leakage in the preceding generation---or equivalently by reactivity $\rho = (k_{\mathrm{eff}} - 1)/k_{\mathrm{eff}}$~\cite{vr1,lamarsh}. Physically, $k_{\mathrm{eff}}$ is determined by core material composition and geometry (fuel enrichment, control-rod insertion, moderator density, structural absorbers, fission-product poisons, and neutron leakage probability), which define three fundamental operating regimes:
+\begin{itemize}
+    \item \textbf{Critical ($\rho = 0$, $k_{\mathrm{eff}} = 1$):} Neutron production exactly balances absorption and leakage. Without an external source, the neutron population and fission power remain constant in time (normal steady-state operation).
+    \item \textbf{Supercritical ($\rho > 0$, $k_{\mathrm{eff}} > 1$):} Fission production exceeds losses, causing neutron population and power to rise across successive generations; this state is used intentionally during power escalation (until feedback or rod insertion restores $\rho = 0$).
+    \item \textbf{Subcritical ($\rho < 0$, $k_{\mathrm{eff}} < 1$):} Losses exceed production, so fission chains decay over successive generations. Reactors are kept subcritical during shutdown.
+\end{itemize}
+
+In the presence of a constant external neutron source $S_0$ (such as an $\mathrm{Am\text{-}Be}$ or $^{252}\mathrm{Cf}$ startup source emitting neutrons independently of fission), reactor power behaves distinctly across all three regimes:
+\begin{itemize}
+    \item \textbf{Subcritical ($k_{\mathrm{eff}} < 1$):} Source neutrons initiate finite fission chains amplified by the subcritical multiplication factor $M = 1/(1 - k_{\mathrm{eff}})$, stabilizing power at a non-zero equilibrium level $n(\infty) = \Lambda S_0 / |\rho| = l S_0 / (1 - k_{\mathrm{eff}})$.
+    \item \textbf{Critical ($k_{\mathrm{eff}} = 1$):} Every source neutron triggers a statistically self-sustaining chain, so the core acts as an integrator whose neutron population ramps linearly upward without reaching equilibrium while the source remains present.
+    \item \textbf{Supercritical ($k_{\mathrm{eff}} > 1$):} Both existing fissions and continuous source additions multiply exponentially, producing an initial source jump and faster transient rise that asymptotically merges into the intrinsic exponential period governed by $\rho$.
+\end{itemize}
+Consequently, an external neutron source is operationally indispensable during cold reactor startup ($\rho \approx -9000~\si{pcm}$): spontaneous fission alone yields negligible count rates, leaving source-range nuclear instrumentation blind to early rod withdrawals. By establishing a measurable baseline neutron flux and permitting $1/M \propto (1 - k_{\mathrm{eff}})$ inverse-multiplication monitoring as control rods are withdrawn, the startup source ensures operators detect approach to criticality safely before entering the supercritical regime.
+
+\section{Theory and Methods}
+
+\subsection{Point Kinetics Without Delayed Neutrons}
+Neglecting delayed neutrons, the neutron population $n(t)$ with prompt neutron lifetime $l$ (generation time $\Lambda \approx l$) and constant external source $S_0$ satisfies:
+\begin{equation}
+    \frac{dn(t)}{dt} = \frac{k_{\mathrm{eff}}-1}{l}\, n(t) + S_0
+\end{equation}
+With $S_0 = 0$, $n(t) = n_0 \exp\!\left(\frac{k_{\mathrm{eff}}-1}{l}t\right)$. With $S_0 > 0$:
+\begin{equation}
+    n(t) = n_0 e^{-\frac{1-k_{\mathrm{eff}}}{l}t} + \frac{l S_0}{1 - k_{\mathrm{eff}}}\left(1 - e^{-\frac{1-k_{\mathrm{eff}}}{l}t}\right), \qquad
+    \lim_{k_{\mathrm{eff}}\to 1} n(t) = n_0 + S_0 t
+\end{equation}
+Because $l \sim 3.9\times 10^{-5}~\si{s}$ in a TRIGA core, an uncompensated reactivity of even $+80~\si{pcm}$ without delayed neutrons produces a prompt period $T_{\mathrm{prompt}} = \Lambda / \rho_0 = 48.75~\si{ms}$, rendering mechanical control physically impossible.
+
+\subsection{Point Kinetics With Six Delayed Neutron Groups}
+Accounting for six delayed neutron precursor groups $c_i(t)$ (with effective yields $\beta_{\mathrm{eff},i}$, total $\beta_{\mathrm{eff}} = \sum_{i=1}^6 \beta_{\mathrm{eff},i} = 699.89~\si{pcm}$, and decay constants $\lambda_i \in [0.0124, 3.01]~\si{s^{-1}}$ for the default JSI core~\cite{jsi,duderstadt}):
+\begin{equation}
+    \frac{dn(t)}{dt} = \frac{\rho(t) - \beta_{\mathrm{eff}}}{\Lambda}\, n(t) + \sum_{i=1}^{6} \lambda_i c_i(t) + S_0, \qquad
+    \frac{dc_i(t)}{dt} = \frac{\beta_{\mathrm{eff},i}}{\Lambda}\, n(t) - \lambda_i c_i(t)
+\end{equation}
+For a source-free step reactivity insertion $\rho_0$, Laplace transformation yields the seven-mode sum $n(t) = \sum_{j=1}^{7} A_j e^{s_j t}$, where the poles $s_j$ satisfy the \textbf{inhour equation}:
+\begin{equation}
+    \rho_0 = s\left(\Lambda + \sum_{i=1}^{6} \frac{\beta_{\mathrm{eff},i}}{s + \lambda_i}\right)
+\end{equation}
+Six roots $s_{2\dots 7}$ are strongly negative and decay rapidly, producing an immediate \textbf{prompt jump} (or prompt drop) across a small reactivity transition $\rho_1 \to \rho_2$ ($|\rho| \ll \beta_{\mathrm{eff}}$) given by $n^+/n^- \approx (\beta_{\mathrm{eff}}-\rho_1)/(\beta_{\mathrm{eff}}-\rho_2)$. The dominant seventh root $s_1$ matches the sign of $\rho_0$ and sets the \textbf{asymptotic reactor period} $T_{\mathrm{asym}} = 1/s_1$. Under large negative reactivity ($\rho_0 \to -\infty$, e.g., SCRAM), $s_1 \to -\lambda_1 = -0.0124~\si{s^{-1}}$, imposing a fundamental physical speed limit on reactor shutdown: power cannot decay faster than $T = -1/\lambda_1 = -80.65~\si{s}$.
+
+With a constant source $S_0$ inserted into a critical core ($\rho = 0$), summing the kinetic equations gives $\frac{d}{dt}(n + \sum_i c_i) = S_0$. After an initial prompt jump $\Delta n_{\mathrm{jump}} = \Lambda S_0 / \beta_{\mathrm{eff}}$, precursor holdup divides $S_0$ by $1 + \sum_i \beta_{\mathrm{eff},i}/(\Lambda \lambda_i) = 2338.8$, yielding a slow linear asymptotic growth rate:
+\begin{equation}
+    \left.\frac{dn}{dt}\right|_{\mathrm{asym}} = \frac{S_0}{1 + \sum_{i=1}^6 \frac{\beta_{\mathrm{eff},i}}{\Lambda \lambda_i}}
+\end{equation}
+
+\subsection{Simulation Procedure}
+All Exercise~1 simulations were executed with temperature feedback disabled to isolate zero-power point kinetics, with Safety and Shim rods fully withdrawn ($1000~\si{steps}$ each) and the Regulating rod at $250~\si{steps}$ ($+1000~\si{pcm}$, exact criticality):
+\begin{itemize}
+    \item \textbf{Ex 1.2.1 (Critical + Source):} Starting at $P_0 = 5.0~\si{\mu W}$ ($S_0$ off), the external source ($S_0 = 10^5~\si{s^{-1}}$) was inserted over $t \in [60, 120]~\si{s}$ and removed over $[120, 240]~\si{s}$.
+    \item \textbf{Ex 1.2.2 (Supercritical + Return / Source):} From $P_0 = 10.0~\si{W}$ ($S_0$ off), the Regulating rod was stepped to $270~\si{steps}$ ($+80~\si{pcm}$) at $t = 20~\si{s}$ and returned to $250~\si{steps}$ at $t = 140~\si{s}$. A companion run at $5.0~\si{\mu W}$ stepped to $+80~\si{pcm}$ at $t = 30~\si{s}$ and inserted $S_0$ at $t = 90~\si{s}$.
+    \item \textbf{Ex 1.2.3 (Subcritical SCRAM):} A full SCRAM ($\rho \to -9000~\si{pcm}$, $0.5~\si{s}$ rod drop) was triggered at $t = 20.0~\si{s}$ from $100~\si{W}$ ($S_0$ off) to isolate the delayed-neutron tail, and repeated at $t = 20.0~\si{s}$ from $20~\si{\mu W}$ with $S_0$ inserted $30~\si{s}$ post-SCRAM ($t = 50.0~\si{s}$).
+    \item \textbf{Ex 1.2.4 (Delayed Neutrons Disabled):} With all six delayed precursor groups disabled ($\beta_{\mathrm{eff}} = 0$) and trip scrams bypassed, $+80~\si{pcm}$ ($270~\si{steps}$, matching the compendium~\cite{vr1}) was inserted at $t = 1.0~\si{s}$ from $10.0~\si{W}$ and logged at $1~\si{ms}$ resolution.
+\end{itemize}
+
+\section{Results and Discussion}
+Figure~\ref{fig:ex1} summarizes all four regimes, and Table~\ref{tab:ex1} compares measured periods and jumps against exact inhour calculations.
+
+\begin{table}[H]
+    \centering
+    \caption{Exercise 1 zero-power kinetics results compared with six-group inhour theory ($\Lambda = 3.9\times 10^{-5}~\si{s}$, $\beta_{\mathrm{eff}} = 699.89~\si{pcm}$).}
+    \footnotesize
+    \setlength{\tabcolsep}{3.5pt}
+    \begin{tabular}{@{}llcc@{}}
+        \toprule
+        Scenario & Kinetic Observable & Simulated & Theory \\
+        \midrule
+        Ex 1.2.1 Critical + Source ($5~\si{\mu W}$) & Source step $\Delta P/P_0$ ($60.1\,$s) & $+4.55$ & $+4.40$ ($\Lambda S_0/\beta_{\mathrm{eff}}P_0$ at $60^+$s) \\
+        Ex 1.2.2 $+80~\si{pcm}$ Supercritical & Prompt jump ratio $P^+/P^-$ & $1.134$ & $1.129$ \\
+        Ex 1.2.2 $+80~\si{pcm}$ Supercritical & Asymptotic period $T_{\mathrm{asym}}$ & $82.38~\si{s}$ & $82.74~\si{s}$ \\
+        Ex 1.2.2 Return to critical & Prompt drop ratio $P^+/P^-$ & $0.883$ & $0.886$ \\
+        Ex 1.2.3 SCRAM ($-9000~\si{pcm}$) & Tail period ($160\text{--}200~\si{s}$) & $-57.9~\si{s}$ & $\to -80.65~\si{s}$ ($-1/\lambda_1$) \\
+        Ex 1.2.3 SCRAM + Source ($20~\si{\mu W}$) & Subcritical $P_{\mathrm{eq}}$ & $1.744~\si{\mu W}$ & $1.711~\si{\mu W}$ ($\Lambda S_0 / |\rho|$) \\
+        Ex 1.2.4 Delayed neutrons OFF & Prompt period $T_{\mathrm{prompt}}$ & $48.75~\si{ms}$ & $48.75~\si{ms}$ ($\Lambda/\rho_0$) \\
+        \bottomrule
+    \end{tabular}
+    \label{tab:ex1}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{Ex 1.2.1 (Critical + Source, Fig.~\ref{fig:ex1}a):} Inserting $S_0$ into the critical core at $t=60~\si{s}$ triggers an immediate prompt step ($\Delta P/P_0 = \Lambda S_0/(\beta_{\mathrm{eff}}P_0) = +4.40$ at $t=60^+\,\si{s}$, reaching $+4.55$ at the first $0.1~\si{s}$ sample) followed by a near-linear ramp to $32.45\,P_0$ ($162.2~\si{\mu W}$) at $t=120~\si{s}$ (mean relative slope $0.398~\si{s^{-1}}$ over $65\text{--}120~\si{s}$, relaxing to $0.358~\si{s^{-1}}$ over $110\text{--}120~\si{s}$ toward the asymptotic rate $0.338~\si{s^{-1}}$ as long-lived precursors fill). When $S_0$ is removed at $t=120~\si{s}$, source-driven prompt neutrons vanish immediately, followed by short-lived precursor decay; however, power does \emph{not} return to $P_0$. Instead, it settles permanently at $21.49\,P_0$ ($107.4~\si{\mu W}$), sustained at exact criticality ($\rho = 0$) by the elevated delayed-neutron precursor population accumulated during the $60~\si{s}$ irradiation.
+    \item \textbf{Ex 1.2.2 (Supercriticality and Critical-Source Comparison, Fig.~\ref{fig:ex1}b):} Unlike the linear ramp from an external source at criticality (Ex~1.2.1), stepping the Regulating rod $+80~\si{pcm}$ ($\approx +0.114\,\$$) at $t=20~\si{s}$ yields a $1.134\times$ prompt jump ($10.00 \to 11.34~\si{W}$) followed by unbounded \emph{exponential} growth with asymptotic period $T_{\mathrm{asym}} = 82.38~\si{s}$ over $t \in [100, 140]~\si{s}$ (matching the exact inhour root $82.74~\si{s}$ within $0.4\%$). Returning the rod to $250~\si{steps}$ at $t=140~\si{s}$ induces a $0.883\times$ prompt drop ($56.51 \to 49.89~\si{W}$) and levels off at $41.87~\si{W}$ rather than $10~\si{W}$, sustained by delayed precursors built up during supercritical operation. In the companion supercritical-plus-source run (inset, $t=90~\si{s}$), inserting $S_0$ at $P = 13.6~\si{\mu W}$ causes an immediate jump to $39.4~\si{\mu W}$; because $P \ll |\Lambda S_0/\rho_0| = 192.4~\si{\mu W}$, the inhomogeneous solution $P(t) \approx A e^{(t-90)/T_{\mathrm{asym}}} - 192.4~\si{\mu W}$ produces a noticeably steeper semilog slope right after source insertion ($T_{\mathrm{inst}} \approx 9.8 \to 50~\si{s}$ over $90\text{--}150~\si{s}$), converging back toward $T_{\mathrm{asym}} = 82.74~\si{s}$ only once supercritical fission dominates $P \gg 192.4~\si{\mu W}$---preventing the finite equilibrium or purely linear ramp seen at critical.
+    \item \textbf{Ex 1.2.3 (SCRAM and Subcritical Multiplication, Fig.~\ref{fig:ex1}c):} Following SCRAM at $t = 20.0~\si{s}$ from $100~\si{W}$ ($0.5~\si{s}$ rod drop to $-9000~\si{pcm}$), power drops promptly to $5.70~\si{W}$ at $t = 21.0~\si{s}$ ($1~\si{s}$ post-SCRAM) and enters a progressively slowing exponential decay ($T = -41.4~\si{s}$ over $t \in [60, 120]~\si{s}$, $-57.9~\si{s}$ over $t \in [160, 200]~\si{s}$) as short-lived precursors die out, bounded asymptotically by the longest-lived group $^{87}\mathrm{Br}$ ($\lambda_1 = 0.0124~\si{s^{-1}}$, $T \to -80.65~\si{s}$). When $S_0$ is inserted $30~\si{s}$ post-SCRAM ($t = 50.0~\si{s}$, magenta trace, $P_0 = 20~\si{\mu W}$), decay arrests immediately and power approaches $1.744~\si{\mu W}$ ($8.7\%$ of $P_0$) at $t = 110~\si{s}$, converging toward the subcritical multiplication floor $\Lambda S_0 / |\rho| = 1.711~\si{\mu W}$ as residual pre-SCRAM precursors decay.
+    \item \textbf{Ex 1.2.4 (Delayed Neutrons Disabled, Fig.~\ref{fig:ex1}d):} Disabling all six delayed groups ($\beta_{\mathrm{eff}} = 0$) at the same $+80~\si{pcm}$ step eliminates both prompt-jump moderation and delayed-precursor holdback: instead of climbing with an $82.38~\si{s}$ period, power follows a pure prompt exponential immediately and surges across five decades from $10~\si{W}$ to $2.21~\si{MW}$ within $0.60~\si{s}$, yielding a fitted prompt period $T_{\mathrm{prompt}} = 48.75~\si{ms} = \Lambda/\rho_0$ identically---$1690\times$ faster than with delayed neutrons intact.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.73\textwidth]{figures/fig_ex1_kinetics.png}
+    \caption{Exercise 1 clean simulator kinetics: (a) Critical state with source insertion ($60\text{--}120~\si{s}$) and removal; (b) $+80~\si{pcm}$ supercritical step ($20\text{--}140~\si{s}$) and return to critical (inset: supercritical + source); (c) SCRAM from $100~\si{W}$ and subcritical source equilibrium; (d) Prompt divergence with delayed neutrons disabled.}
+    \label{fig:ex1}
+\end{figure}
+
+\section{Conclusion}
+The Exercise~1 experiments verify six-group point-kinetics theory across every operating regime: an external source acts as an integrator in a critical core and sets a finite multiplication floor in a subcritical core; step insertions produce prompt jumps/drops followed by inhour-governed asymptotic periods; shutdown rate is fundamentally limited by the longest-lived delayed precursor ($-1/\lambda_1 = -80.65~\si{s}$); and delayed neutrons slow reactor kinetics by $1690\times$ (from $48.75~\si{ms}$ to $82.38~\si{s}$ at $+80~\si{pcm}$), making safe control possible.
+
+% ==============================================================================
+\chapter{Exercise 2: Reactor Stability During Oscillatory Reactivity Insertion}
+% ==============================================================================
+
+\section{Introduction}
+Frequency-response analysis characterizes the linear stability and dynamic bandwidth of a nuclear reactor by applying a small sinusoidal reactivity perturbation $\delta\rho(t) = \delta\rho_0 \sin(\omega t)$ around criticality and measuring the relative power amplitude $\delta N/N_0$ and phase shift $\phi(\omega)$ across excitation frequencies $\omega = 2\pi / T$.
+
+\section{Theory and Methods}
+Linearizing the source-free six-group point kinetics equations around a critical steady state ($n = N_0$, $\rho_0 = 0$) and taking the Laplace transform ($s = j\omega$) yields the \textbf{zero-power reactor transfer function}~\cite{suzuki,duderstadt}:
+\begin{equation}
+    G(j\omega) = \frac{\delta N(j\omega)/N_0}{\delta\rho(j\omega)} = \frac{1}{j\omega \Lambda + \sum_{i=1}^{6} \frac{j\omega\,\beta_{\mathrm{eff},i}}{j\omega + \lambda_i}}
+\end{equation}
+Normalizing reactivity in dollars ($\delta\rho/\beta_{\mathrm{eff}}$) defines the dimensionless transfer function $G(j\omega)\beta_{\mathrm{eff}}$, whose Bode magnitude in decibels is $20\log_{10}|G(j\omega)\beta_{\mathrm{eff}}|$. Following the KTH compendium~\cite{vr1}, typical BWR kinetic parameters ($\Lambda = 4.3\times 10^{-5}~\si{s}$, $\beta_{\mathrm{eff}} = \sum_{i=1}^6 \beta_i = 648.8~\si{pcm}$) were configured in the simulator as listed in Table~\ref{tab:bwr_params}.
+
+\begin{table}[H]
+    \centering
+    \caption{Six-group BWR delayed-neutron kinetic parameters used in Exercise~2 ($\Lambda = 4.3\times 10^{-5}~\si{s}$, $\beta_{\mathrm{eff}} = 648.8~\si{pcm}$)~\cite{vr1}.}
+    \small
+    \begin{tabular}{@{}ccc@{}}
+        \toprule
+        Group $i$ & Decay Constant $\lambda_i$ [$\si{s^{-1}}$] & Delayed Fraction $\beta_i$ [$\times 10^{-3}$] \\
+        \midrule
+        1 & $0.0127$ & $0.247$ \\
+        2 & $0.0327$ & $1.38$  \\
+        3 & $0.115$  & $1.22$  \\
+        4 & $0.311$  & $2.64$  \\
+        5 & $1.40$   & $0.832$ \\
+        6 & $3.87$   & $0.169$ \\
+        \bottomrule
+    \end{tabular}
+    \label{tab:bwr_params}
+\end{table}
+
+Starting from a clean $100~\si{W}$ critical steady state ($S_0 = 0$, thermal feedback off), the Regulating rod was driven in Sine Wave simulation mode with amplitude $\pm 10~\si{steps}$ ($\pm 40~\si{pcm} = \pm 0.0617\,\$$, keeping excursions strictly linear at low frequency rather than $\pm 20~\si{steps}$~\cite{vr1}) across ten periods $T \in \{0.2, 0.5, 1, 2, 5, 10, 20, 40, 80, 160\}~\si{s}$ (the nine compendium periods plus $T = 2~\si{s}$). Logging intervals scaled cleanly with period ($\Delta t_{\log} = \min(0.1, T/50)~\si{s}$, down to $4~\si{ms}$ at $T = 0.2~\si{s}$), avoiding the $10~\si{Hz}$ Nyquist aliasing limit present in fixed-rate GUI exports. For each steady-state oscillation window, $\rho_{\mathrm{rod}}(t)$ and $\ln P(t)$ were fitted by least squares to $c_0 + c_1 t + c_s \sin(\omega t) + c_c \cos(\omega t)$, absorbing exponential power drift into $c_1 t$ (with $\delta\ln P \approx \delta P / P_0$ in the linear small-signal regime) to extract the fundamental harmonic gain and phase lag.
+
+\section{Results and Discussion}
+Table~\ref{tab:ex2} and Figure~\ref{fig:ex2} compare the extracted simulator Bode response against the analytical BWR zero-power transfer function of Suzuki et al.~\cite{suzuki}.
+
+\begin{table}[H]
+    \centering
+    \caption{Simulated BWR zero-power frequency response ($T = 0.2\text{--}160~\si{s}$) versus analytical Suzuki transfer function ($\Lambda = 4.3\times 10^{-5}~\si{s}$, $\beta_{\mathrm{eff}} = 648.8~\si{pcm}$).}
+    \begin{tabular}{@{}cccccc@{}}
+        \toprule
+        Period $T$ [s] & $\omega$ [rad/s] & Gain$_{\mathrm{sim}}$ [dB] & Gain$_{\mathrm{th}}$ [dB] & Phase$_{\mathrm{sim}}$ [$^\circ$] & Phase$_{\mathrm{th}}$ [$^\circ$] \\
+        \midrule
+        $160.0$ & $0.0393$ & $+10.67$ & $+10.62$ & $-51.00$ & $-50.76$ \\
+        $80.0$  & $0.0785$ & $+7.81$  & $+7.78$  & $-42.25$ & $-42.11$ \\
+        $40.0$  & $0.1571$ & $+5.24$  & $+5.22$  & $-35.19$ & $-35.10$ \\
+        $20.0$  & $0.3142$ & $+3.08$  & $+3.06$  & $-27.06$ & $-27.01$ \\
+        $10.0$  & $0.6283$ & $+1.69$  & $+1.68$  & $-18.63$ & $-18.61$ \\
+        $5.0$   & $1.2566$ & $+0.91$  & $+0.89$  & $-12.64$ & $-12.65$ \\
+        $2.0$   & $3.1416$ & $+0.29$  & $+0.29$  & $-7.67$  & $-7.74$  \\
+        $1.0$   & $6.2832$ & $+0.08$  & $+0.08$  & $-5.93$  & $-6.09$  \\
+        $0.5$   & $12.566$ & $-0.02$  & $-0.02$  & $-6.37$  & $-6.71$  \\
+        $0.2$   & $31.416$ & $-0.20$  & $-0.20$  & $-11.67$ & $-12.53$ \\
+        \bottomrule
+    \end{tabular}
+    \label{tab:ex2}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.73\textwidth]{figures/fig_ex2_bode.png}
+    \caption{Bode magnitude and phase comparison between the simulated BWR frequency response ($T = 0.2\text{--}160~\si{s}$) and the analytical six-group zero-power transfer function of Suzuki et al.~\cite{suzuki}.}
+    \label{fig:ex2}
+\end{figure}
+
+Across nearly three decades of angular frequency ($\omega = 0.039\text{--}31.4~\si{rad/s}$), the simulator frequency response agrees closely with the analytical BWR transfer function reported by Suzuki et al.~\cite{suzuki}, matching within $0.01\text{--}0.05~\si{dB}$ in magnitude and $0.01\text{--}0.86^\circ$ in phase across all ten tested periods:
+\begin{itemize}
+    \item \textbf{Low-frequency integration regime ($\omega \ll \lambda_i$):} Precursor concentrations track slow reactivity oscillations, amplifying normalized power gain ($+10.67~\si{dB}$ at $T=160~\si{s}$) while phase lag deepens toward the $-90^\circ$ integrator asymptote as $\omega \to 0$.
+    \item \textbf{Intermediate prompt-jump plateau ($\lambda_6 < \omega \ll \beta_{\mathrm{eff}}/\Lambda \approx 151~\si{rad/s}$):} Delayed precursors cannot follow rapid oscillations, so gain flattens near $0~\si{dB}$ ($|\delta N/N_0| \approx \delta\rho/\beta_{\mathrm{eff}}$, $+0.08~\si{dB}$ at $T=1~\si{s}$) and phase lag exhibits a characteristic shallow minimum of $-5.93^\circ$ near $\omega \approx 6.3~\si{rad/s}$.
+    \item \textbf{High-frequency roll-off ($\omega \gtrsim 15~\si{rad/s}$):} At $T = 0.20~\si{s}$ ($\omega = 31.4~\si{rad/s}$), the prompt neutron generation pole at $\beta_{\mathrm{eff}}/\Lambda = 150.9~\si{rad/s}$ begins attenuating amplitude ($-0.20~\si{dB}$) and pulling phase downward ($-11.67^\circ$). The small $+0.86^\circ$ residual at $0.20~\si{s}$ reflects the $0.5~\si{ms}$ discrete half-step ($\Delta t/2 = 0.0005~\si{s}$) between control-rod updates and RK4 integration.
+\end{itemize}
+
+\section{Conclusion}
+The simulated BWR frequency response is in quantitative agreement with the analytical six-group zero-power transfer function of Suzuki et al.~\cite{suzuki} across all ten prescribed periods ($0.2\text{--}160~\si{s}$) within $0.05~\si{dB}$ in gain and $<0.9^\circ$ in phase, confirming both low-frequency precursor amplification and high-frequency prompt-generation roll-off without spurious resonance peaks.
+
+% ==============================================================================
+\chapter{Exercise 3: Fuel Temperature Feedback and \texorpdfstring{$^{135}\mathrm{Xe}$}{Xe-135} Poisoning}
+% ==============================================================================
+
+\section{Introduction}
+At reactor powers above roughly $1~\si{kW}$, reactivity is no longer an externally imposed parameter: core state variables couple directly back to neutron multiplication via macroscopic cross-sections $\Sigma(\mathbf{r},t) = \sum_i N_i(\mathbf{r},t)\sigma_i(\mathbf{r},t)$~\cite{vr1,lamarsh}. Specific reactivity feedbacks are driven by operational changes in fuel temperature ($T_f$), moderator/coolant temperature ($T_m$), coolant void fraction ($\alpha_v$), fission-product poison concentrations ($^{135}\mathrm{Xe}$, $^{149}\mathrm{Sm}$), soluble boron concentration, and long-term fuel burnup, each acting on a characteristic physical timescale.
+
+To quantify these couplings, reactivity coefficients are defined as $\alpha_y \equiv \partial\rho / \partial y$, where $y$ is the governing core parameter~\cite{vr1}. If $\alpha_y < 0$ (negative feedback), a power excursion raising $y$ induces negative reactivity that suppresses fission and stabilizes the reactor at a new equilibrium power; conversely, if net feedback is positive ($\alpha_y > 0$), an increase in $y$ inserts additional positive reactivity, creating an unstable self-reinforcing excursion unless countered by stronger prompt negative coefficients or active shutdown. Inherent reactor stability therefore requires a strictly negative prompt feedback coefficient:
+\begin{itemize}
+    \item \textbf{Fuel Temperature (Prompt / Doppler) Feedback ($\alpha_f < 0$):} Because fission energy is deposited directly inside the fuel meat, $T_f$ responds on the millisecond timescale before heat conducts into the coolant. In TRIGA uranium--zirconium hydride ($\mathrm{U\text{-}ZrH}_x$) fuel, strong prompt negative feedback arises from two reinforcing mechanisms~\cite{jsi,lamarsh}: (i) \emph{Doppler broadening} of $^{238}\mathrm{U}$ capture resonances---increased thermal vibration of target nuclei widens effective resonance peaks in relative neutron velocity, reducing self-shielding and increasing epithermal neutron capture (lowering resonance escape probability $p$); and (ii) \emph{bound-hydrogen spectrum hardening} in $\mathrm{ZrH}_x$, where quantized hydrogen lattice vibrations upscatter thermal neutrons (``warm-neutron'' effect), increasing core leakage and decreasing fuel thermal utilization $f$.
+    \item \textbf{Moderator Temperature (Delayed) Feedback ($\alpha_m$):} Coolant temperature changes trail fuel heating due to conductive heat transfer across fuel, gap, and cladding plus convective mixing into the pool water~\cite{vr1,lamarsh}. Moderator heating alters reactivity via two coupled physical processes: (i) \emph{coolant thermal expansion} reducing moderator number density $N_m$, which decreases slowing-down power and lowers $p$ while simultaneously reducing parasitic absorption in water (raising $f$), and (ii) \emph{thermal neutron spectrum hardening}, which shifts the Maxwellian flux peak upward and modifies $1/v$ reaction-rate ratios. In \emph{under-moderated} water lattices ($V_{\mathrm{mod}}/V_{\mathrm{fuel}}$ below optimum), loss of moderation dominates and $\alpha_m < 0$ (passively stable); in \emph{over-moderated} lattices, reduced parasitic water absorption dominates, yielding an unsafe positive coefficient $\alpha_m > 0$.
+    \item \textbf{Fission-Product Poisoning ($^{135}\mathrm{Xe}$):} On multi-hour timescales, $^{135}\mathrm{Xe}$ is the most consequential fission-product poison in thermal reactors owing to its huge thermal capture cross-section ($\sigma_{a} = 2.6\times 10^{6}~\si{b}$)~\cite{lamarsh,duderstadt}. Formed directly in fission ($\gamma_{\mathrm{X}} = 0.0023$) and predominantly via $^{135}\mathrm{Te} \xrightarrow{19~\si{s}} {}^{135}\mathrm{I} \xrightarrow{\beta^-} {}^{135}\mathrm{Xe}$ ($\gamma_{\mathrm{I}} = 0.064$, simulator half-lives $\ln 2/\lambda_{\mathrm{I}} = 6.70~\si{h}$ and $\ln 2/\lambda_{\mathrm{X}} = 9.20~\si{h}$ after Duderstadt and Hamilton~\cite{duderstadt}), its steady-state concentration scales nearly linearly with reactor power at low flux ($\beta^-$ decay dominates removal) and saturates at high power (where neutron burnout $\sigma_{\mathrm{Xe}}\phi$ exceeds $\lambda_{\mathrm{X}}$).
+\end{itemize}
+
+\section{Theory and Methods}
+
+\subsection{Fuel Temperature Coefficient via Integral Calibration}
+Withdrawing the Regulating rod by $\Delta x$ steps from cold criticality ($T_0 = 22.00~^\circ\mathrm{C}$) inserts positive reactivity $\mathrm{ICC}(\Delta x) > 0$. Power rises until fuel heating ($\Delta T = T_{\mathrm{sat}} - T_0$) introduces equal and opposite negative reactivity:
+\begin{equation}\label{eq:alpha_f}
+    \rho_{\mathrm{net}} = \mathrm{ICC}(\Delta x) + \alpha_f \Delta T = 0 \implies \alpha_f = -\frac{\mathrm{ICC}(\Delta x)}{\Delta T}
+\end{equation}
+With the default linear Regulating-rod calibration curve ($4~\si{pcm/step}$), $\mathrm{ICC}(\Delta x) = 4\Delta x~\si{pcm}$. Note that JSI's simulator computes fuel feedback directly via a linearly varying secant coefficient $\alpha_{\mathrm{sec}}(T_f)$ ($\rho_{\mathrm{fb}} = -\alpha_{\mathrm{sec}}(T_f)\,\Delta T$), so Eq.~\eqref{eq:alpha_f} yields $-\alpha_{\mathrm{sec}}(T_{\mathrm{sat}})$ at equilibrium~\cite{jsi}.
+
+\subsection{Analytical Derivation of Equilibrium \texorpdfstring{$^{135}\mathrm{Xe}$}{Xe-135} Concentration}
+$^{135}\mathrm{Xe}$ ($X$) is formed directly in fission with fractional yield $\gamma_{\mathrm{X}} = 0.0023$ and primarily from the $\beta^-$ decay of $^{135}\mathrm{I}$ ($I$, yield $\gamma_{\mathrm{I}} = 0.064$, decay constant $\lambda_{\mathrm{I}} = 0.1035~\si{h^{-1}} = 2.875\times 10^{-5}~\si{s^{-1}}$), and is destroyed by $\beta^-$ decay ($\lambda_{\mathrm{X}} = 0.0753~\si{h^{-1}} = 2.092\times 10^{-5}~\si{s^{-1}}$) and thermal neutron capture ($\sigma_{\mathrm{Xe}} = 2.6\times 10^{-22}~\si{m^2}$)~\cite{jsi,duderstadt}:
+\begin{align}
+    \frac{dI}{dt} &= \gamma_{\mathrm{I}} \Sigma_f \phi - \lambda_{\mathrm{I}} I \\
+    \frac{dX}{dt} &= \gamma_{\mathrm{X}} \Sigma_f \phi + \lambda_{\mathrm{I}} I - (\lambda_{\mathrm{X}} + \sigma_{\mathrm{Xe}}\phi)\, X
+\end{align}
+Setting $dI/dt = 0$ and $dX/dt = 0$ gives $\lambda_{\mathrm{I}} I_{\mathrm{eq}} = \gamma_{\mathrm{I}} \Sigma_f \phi$, yielding the steady-state equilibrium concentrations:
+\begin{equation}
+    I_{\mathrm{eq}} = \frac{\gamma_{\mathrm{I}} \Sigma_f \phi}{\lambda_{\mathrm{I}}}, \qquad
+    X_{\mathrm{eq}} = \frac{(\gamma_{\mathrm{I}} + \gamma_{\mathrm{X}})\Sigma_f \phi}{\lambda_{\mathrm{X}} + \sigma_{\mathrm{Xe}}\phi}
+\end{equation}
+This formula reveals why equilibrium xenon scales linearly with reactor power at low flux ($\sigma_{\mathrm{Xe}}\phi \ll \lambda_{\mathrm{X}}$), exhibits comparable decay and burnout rates near $50~\si{kW}$ ($\sigma_{\mathrm{Xe}}\phi = 2.85\times 10^{-5}~\si{s^{-1}} \approx 1.36\,\lambda_{\mathrm{X}}$ at $\phi = 1.10\times 10^{17}~\si{m^{-2}\,s^{-1}}$), and saturates toward $(\gamma_{\mathrm{I}}+\gamma_{\mathrm{X}})\Sigma_f / \sigma_{\mathrm{Xe}}$ at high flux. The corresponding negative reactivity worth is~\cite{jsi}:
+\begin{equation}
+    \Delta\rho_{\mathrm{Xe}}(t) = -\frac{\sigma_{\mathrm{Xe}} X(t)}{\nu \Sigma_f}
+\end{equation}
+where $\nu = 2.43$ and $\Sigma_f = 0.56~\si{m^{-1}}$. Holding constant $50~\si{kW}$ power in Automatic mode requires continuous control-rod withdrawal such that $\Delta\rho_{\mathrm{rod}} = \mathrm{ICC}(\Delta x) = -\Delta\rho_{\mathrm{Xe}}$.
+
+\subsection{Simulation Procedure}
+\begin{itemize}
+    \item \textbf{Ex 3.2.1 (Fuel Temperature Feedback):} Starting from room temperature criticality ($P_0 = 0.26~\si{W}$, $T_0 = T_{\mathrm{water}} = 22.00~^\circ\mathrm{C}$, Regulating rod at $250~\si{steps}$) with temperature effects enabled and active pool cooling holding $T_{\mathrm{water}} = 22.00~^\circ\mathrm{C}$, the Regulating rod was withdrawn by $\Delta x = +40~\si{steps}$ ($\mathrm{ICC} = +160.0~\si{pcm}$, yielding an initial $29.61~\si{s}$ period matching the lab target of $\sim 30~\si{s}$~\cite{vr1}) and logged for $1600~\si{s}$.
+    \item \textbf{Ex 3.2.2 ($^{135}\mathrm{Xe}$ Poisoning, $90~\si{h}$):} The reactor was pre-equilibrated at $50.0~\si{kW}$ with temperature feedback, active pool cooling ($240~\si{kW}$, $T_{\mathrm{water}} = 22.00~^\circ\mathrm{C}$, $T_{\mathrm{fuel},0} = 73.15~^\circ\mathrm{C}$, Regulating rod at $338.41~\si{steps}$, $\rho_{\mathrm{rod},0} = 353.65~\si{pcm}$), and Automatic power-hold mode enabled ($\pm 2\%$ deadband). Fission-product reactivity feedback was then enabled at $t = 0$ with zero initial poison inventory and integrated for $90~\si{h}$ ($324{,}000~\si{s}$) with per-frame period updates matching GUI operation.
+\end{itemize}
+
+\section{Results and Discussion}
+
+\subsection{Fuel Temperature Feedback (Ex 3.2.1)}
+As shown in Figure~\ref{fig:ex3_temp}, withdrawing the Regulating rod by $+40~\si{steps}$ ($+160.0~\si{pcm}$) from room-temperature criticality initiates a clean zero-power-like exponential excursion with initial period $T = 29.61~\si{s}$ ($t \in [60,200]~\si{s}$; exact inhour prediction: $29.61~\si{s}$) while $P < 1~\si{kW}$ and fuel remains near $22.0~^\circ\mathrm{C}$. Once power enters the kilowatt range ($t > 250~\si{s}$), prompt fuel heating injects negative feedback reactivity that slows and reverses the excursion: power peaks mildly at $22.54~\si{kW}$ ($t = 465~\si{s}$) due to delayed-precursor inertia and finite fuel heat capacity, then converges smoothly onto a self-limited steady-state equilibrium:
+\begin{equation}
+    P_{\mathrm{sat}} = 22.48~\si{kW}, \qquad T_{\mathrm{sat}} = 46.32~^\circ\mathrm{C}, \qquad \Delta T = 24.32~^\circ\mathrm{C}, \qquad \rho_{\mathrm{net}} = 0.00~\si{pcm}
+\end{equation}
+Evaluating the integral fuel temperature reactivity coefficient gives:
+\begin{equation}
+    \alpha_f = -\frac{\mathrm{ICC}(+40~\si{steps})}{\Delta T} = -\frac{160.0~\si{pcm}}{24.32~^\circ\mathrm{C}} = -6.58~\si{pcm/^\circ\mathrm{C}}
+\end{equation}
+This agrees to three significant figures with the simulator's underlying $\mathrm{U\text{-}ZrH}_x$ feedback secant curve evaluated at $T_{\mathrm{sat}} = 46.32~^\circ\mathrm{C}$ ($-\alpha_{\mathrm{sec}}(T) = -(6.0 + 0.0125\,T) = -6.579~\si{pcm/^\circ\mathrm{C}}$). Both the \emph{negative sign} and \emph{large magnitude} are physically critical: unlike Exercise~1, where positive reactivity produced unbounded exponential growth, $\alpha_f < 0$ provides an automatic negative restoring force without operator intervention, and TRIGA's $\approx -6.6~\si{pcm/^\circ\mathrm{C}}$ coefficient is roughly $2\text{--}3\times$ stronger than standard $\mathrm{UO}_2$ LWR Doppler coefficients ($-2$ to $-3~\si{pcm/^\circ\mathrm{C}}$) owing to $\mathrm{ZrH}_x$ warm-neutron spectrum hardening.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{figures/fig_ex3_temp.png}
+    \caption{Exercise 3.2.1 fuel temperature feedback starting from $T_0 = 22.00~^\circ\mathrm{C}$: (a) self-limiting power excursion following $+160~\si{pcm}$ ($T_{\mathrm{initial}} = 29.61~\si{s}$); (b) prompt fuel heating versus constant pool water temperature; (c) feedback reactivity versus $\Delta T_f$ yielding $\alpha_f = -6.58~\si{pcm/^\circ\mathrm{C}}$.}
+    \label{fig:ex3_temp}
+\end{figure}
+
+\subsection{Xenon-135 Poisoning Over 90 Hours (Ex 3.2.2)}
+Figure~\ref{fig:ex3_xe} presents the full $90~\si{h}$ constant-power ($50~\si{kW}$) irradiation. During the run, the Automatic controller maintains power inside its $\pm 2\%$ deadband ($49.0\text{--}51.0~\si{kW}$) by executing $1~\si{step}$ ($+4~\si{pcm}$) rod withdrawals whenever $^{135}\mathrm{Xe}$ buildup pulls power to the $49.0~\si{kW}$ lower threshold; prompt fuel feedback limits the immediate power step to $\sim +0.9~\si{kW}$, followed by slow drift up to $\sim 50.5~\si{kW}$ as transiently elevated xenon burnout outpaces delayed $^{135}\mathrm{I}\to{}^{135}\mathrm{Xe}$ decay (creating the sawtooth in Fig.~\ref{fig:ex3_xe}a), while cooling holds $T_{\mathrm{water}} = 22.00~^\circ\mathrm{C}$ and $T_{\mathrm{fuel}} \approx 72.4\text{--}73.4~^\circ\mathrm{C}$. Over $89\text{--}90~\si{h}$, concentrations and rod position converge cleanly:
+\begin{align}
+    I_{\mathrm{eq}} &= 30.63~\si{mg/m^3}, & X_{\mathrm{eq}} &= 18.36~\si{mg/m^3}, \\
+    \Delta x &= 730.41 - 338.41 = +392.00~\si{steps}, & \Delta\rho_{\mathrm{Xe}} &= -\mathrm{ICC}(\Delta x) = -1568.0~\si{pcm}.
+\end{align}
+At nominal constant $50.0~\si{kW}$, the analytical Bateman solution yields $I_{\mathrm{eq}} = 30.62~\si{mg/m^3}$, $X_{\mathrm{eq}} = 18.45~\si{mg/m^3}$, and $\Delta\rho_{\mathrm{Xe}} = -1572.9~\si{pcm}$ at $90~\si{h}$ ($\lambda_{\mathrm{eff}} = \lambda_{\mathrm{X}} + \sigma_{\mathrm{Xe}}\phi = 4.94\times 10^{-5}~\si{s^{-1}}$, equilibration time $\tau_{\mathrm{Xe}} = 5.62~\si{h}$). Physically, $^{135}\mathrm{Xe}$ contributes a substantial \emph{negative} reactivity worth because thermal neutron capture in $^{135}\mathrm{Xe}$ steals neutrons from $^{235}\mathrm{U}$ fission, reducing thermal utilization $f$; at $50~\si{kW}$, compensating this poison load consumes $52.3\%$ of the clean TRIGA core's $+3000~\si{pcm}$ excess reactivity, demonstrating why xenon override margin is a central constraint in reactor operation. The simulated $X(90~\si{h}) = 18.36~\si{mg/m^3}$ directly accounts for $-1565.8~\si{pcm}$ (reflecting the $49.56~\si{kW}$ $0\text{--}90~\si{h}$ average power under downward controller triggering), while the remaining $-2.2~\si{pcm}$ arises from the $+0.29~^\circ\mathrm{C}$ end-of-cycle fuel temperature offset ($73.44$ vs.\ $73.15~^\circ\mathrm{C}$ at $50.44~\si{kW}$), closing the $+1568.0~\si{pcm}$ rod balance and agreeing with analytical Bateman theory within $0.31\%$.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.67\textwidth]{figures/fig_ex3_xenon.png}
+    \caption{Exercise 3.2.2 $^{135}\mathrm{Xe}$ poisoning over $90~\si{h}$ at $50~\si{kW}$: (a) Automatic power and fuel temperature inside the $2\%$ control deadband; (b) simulated versus analytical $^{135}\mathrm{I}$ and $^{135}\mathrm{Xe}$ buildup; (c) compensating reactivity worth $\Delta\rho_{\mathrm{rod}} = +1568.0~\si{pcm}$ versus analytical $-\Delta\rho_{\mathrm{Xe}}$; (d) continuous Regulating-rod withdrawal ($\Delta x = +392.0~\si{steps}$).}
+    \label{fig:ex3_xe}
+\end{figure}
+
+\section{Conclusion}
+Exercise~3 demonstrates the two primary feedback mechanisms governing power operation in a research reactor: prompt negative fuel temperature feedback ($\alpha_f = -6.58~\si{pcm/^\circ\mathrm{C}}$) inherently limits $+160~\si{pcm}$ reactivity insertions at $22.48~\si{kW}$ ($46.32~^\circ\mathrm{C}$), whereas slow $^{135}\mathrm{Xe}$ accumulation over $\sim 50~\si{h}$ imposes $-1568~\si{pcm}$ ($\approx -2.24\,\$$) of negative reactivity at $50~\si{kW}$, requiring $+392~\si{steps}$ of continuous Regulating-rod withdrawal to sustain criticality.
+
+% ==============================================================================
+\begin{thebibliography}{9}
+\addcontentsline{toc}{chapter}{References}
+\bibitem{jsi} J.~Malec, D.~To\v{s}kan, and L.~Snoj, ``PC-based JSI research reactor simulator,'' \textit{Annals of Nuclear Energy}, vol.~146, p.~107630, 2020.
+\bibitem{vr1} J.~Rataj et al., ``Reactor Physics Course at VR-1 Reactor,'' Faculty of Nuclear Sciences and Physical Engineering, Czech Technical University in Prague, 2019.
+\bibitem{lamarsh} J.~R.~Lamarsh and A.~J.~Baratta, \textit{Introduction to Nuclear Engineering}, 3rd ed., Prentice Hall, 2001.
+\bibitem{suzuki} K.~Suzuki, H.~Ono, and S.~Miyake, ``Reactor Stability Study,'' in \textit{Nuclear Reactor Kinetics and Plant Control}, Y.~Oka and K.~Suzuki, Eds., Springer, 2013.
+\bibitem{duderstadt} J.~J.~Duderstadt and L.~J.~Hamilton, \textit{Nuclear Reactor Analysis}, John Wiley \& Sons, 1976.
+\end{thebibliography}
+
+\end{document}
